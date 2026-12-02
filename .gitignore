@@ -1,0 +1,17 @@
+bin/
+
+# Output of go coverage
+*.out
+
+# Run artifacts
+artifacts/
+
+# Go workspace
+go.work
+go.work.sum
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
