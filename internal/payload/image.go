@@ -3,13 +3,10 @@ package payload
 import (
 	"archive/tar"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"runtime"
 
-	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -20,30 +17,19 @@ import (
 // what it is asked for: manifests up front, layers when a file is
 // actually extracted from them.
 type remoteRegistry struct {
-	keychain authn.Keychain
-	platform v1.Platform
+	credentials *Credentials
+	platform    v1.Platform
 }
 
 // NewRegistry returns a Registry reading from real container
-// registries, with the first credentials it finds: the given pull
-// secret, then $REGISTRY_AUTH_FILE, then the docker configuration.
+// registries.
 func NewRegistry(fs afero.Fs, pullSecret string) (Registry, error) {
-	if pullSecret == "" {
-		pullSecret = os.Getenv("REGISTRY_AUTH_FILE")
-	}
-	var keychain authn.Keychain = authn.DefaultKeychain
-	if pullSecret != "" {
-		data, err := afero.ReadFile(fs, pullSecret)
-		if err != nil {
-			return nil, fmt.Errorf("reading pull secret: %w", err)
-		}
-		keychain, err = keychainFromData(data)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", pullSecret, err)
-		}
+	credentials, err := NewCredentials(fs, pullSecret)
+	if err != nil {
+		return nil, err
 	}
 	return &remoteRegistry{
-		keychain: keychain,
+		credentials: credentials,
 		// Payloads are multi-architecture, and the binaries taken out
 		// of them run here, on the machine driving the tests, not on
 		// the cluster under test. The host architecture is the one
@@ -60,36 +46,15 @@ func (p *remoteRegistry) Image(ctx context.Context, ref string) (v1.Image, error
 	}
 	img, err := remote.Image(parsed,
 		remote.WithContext(ctx),
-		remote.WithAuthFromKeychain(p.keychain),
+		remote.WithAuthFromKeychain(p.credentials),
 		remote.WithPlatform(p.platform),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("resolving %q: %w", ref, err)
+		registry := parsed.Context().RegistryStr()
+		return nil, fmt.Errorf("resolving %q: %w\ncredentials for %s: %s",
+			ref, err, registry, p.credentials.Origin(registry))
 	}
 	return img, nil
-}
-
-// keychainFromData builds a keychain from the contents of a
-// docker-config pull secret.
-func keychainFromData(data []byte) (authn.Keychain, error) {
-	var cfg struct {
-		Auths map[string]authn.AuthConfig `json:"auths"`
-	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("parsing pull secret: %w", err)
-	}
-	return &staticKeychain{auths: cfg.Auths}, nil
-}
-
-type staticKeychain struct {
-	auths map[string]authn.AuthConfig
-}
-
-func (k *staticKeychain) Resolve(res authn.Resource) (authn.Authenticator, error) {
-	if cfg, ok := k.auths[res.RegistryStr()]; ok {
-		return authn.FromConfig(cfg), nil
-	}
-	return authn.Anonymous, nil
 }
 
 // findFiles calls visit for the files of img that match, reading the
