@@ -1,0 +1,3 @@
+FROM quay.io/centos/centos:stream9-minimal
+COPY bin/kit-ci /usr/bin/kit-ci
+ENTRYPOINT ["/usr/bin/kit-ci"]
