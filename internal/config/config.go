@@ -1,7 +1,7 @@
-// Package config reads the kit-ci configuration: the release payload
-// under test and the sources its tests come from. A repository commits
-// the file; the command line patches it, which is how a job aims it at
-// the payload it just built.
+// Package config reads kit-ci's configuration file: the release under
+// test, where its tests come from, and the suites a run can choose
+// from. Command line flags are applied over the file, so a job can
+// reuse a committed configuration against a fresh payload.
 package config
 
 import (
@@ -22,13 +22,13 @@ const DefaultFile = "kit-ci.yaml"
 
 // Config is a kit-ci configuration file.
 type Config struct {
-	// Version pins the file format. It must be Version.
 	Version string `yaml:"version"`
 	// Release is the payload image components are resolved against.
 	// Sources that name a component need it; the others ignore it.
 	Release string `yaml:"release,omitempty"`
 	// Sources are the places tests come from. The list is explicit on
-	// purpose: kit-ci never scans a payload looking for tests.
+	// purpose: only what it names is read, and the release itself is
+	// never combed for tests.
 	Sources []Source `yaml:"sources"`
 }
 
