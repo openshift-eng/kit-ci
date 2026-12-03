@@ -1,6 +1,6 @@
 all: build
 
-.PHONY: all build test lint verify verify-deps clean go-deps
+.PHONY: all build test lint verify verify-deps clean go-deps image image-dev
 
 build:
 	hack/build.sh
@@ -21,3 +21,9 @@ clean:
 
 go-deps:
 	go mod tidy && go mod vendor && go mod verify
+
+image:
+	podman build -t localhost/kit-ci:latest .
+
+image-dev: build
+	podman build -f Dockerfile.dev -t localhost/kit-ci:latest .
