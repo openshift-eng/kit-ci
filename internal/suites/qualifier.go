@@ -10,11 +10,8 @@ import (
 	"github.com/openshift-eng/kit-ci/internal/model"
 )
 
-// The variables a qualifier may read. They are the ones the extension
-// interface declares for its own qualifiers, named identically on
-// purpose: an expression a component wrote for openshift-tests has to
-// mean the same here, and one written here has to keep working when
-// the tests it selects come from somewhere else.
+// The variables a qualifier may read: the ones the extension
+// interface declares, named identically on purpose.
 func environment() (*cel.Env, error) {
 	return cel.NewEnv(
 		cel.Variable("name", cel.StringType),
@@ -26,9 +23,8 @@ func environment() (*cel.Env, error) {
 	)
 }
 
-// compile turns qualifiers into a predicate. A test belongs to the
-// suite when any qualifier accepts it, which is how the extension
-// interface reads them too.
+// compile turns qualifiers into a predicate; any qualifier accepting
+// a test includes it.
 func compile(qualifiers []string) (func(model.Test) (bool, error), error) {
 	env, err := environment()
 	if err != nil {
@@ -67,10 +63,8 @@ func compile(qualifiers []string) (func(model.Test) (bool, error), error) {
 	}, nil
 }
 
-// hint explains the mistake that costs everybody their first
-// qualifier. Reading a key a test does not carry is an error, not a
-// false, and most tests carry no tags at all, so the obvious
-// expression fails on nearly every test it is asked about.
+// hint explains a missing key: reading one a test does not carry is
+// an error, not a mismatch.
 func hint(err error) string {
 	if !strings.Contains(err.Error(), "no such key") {
 		return ""
@@ -79,9 +73,8 @@ func hint(err error) string {
 		` so the key has to be checked first: 'name' in tags && tags['name'] == 'value'`
 }
 
-// variables exposes a test to a qualifier. Empty collections are sent
-// as empty rather than absent, so an expression reading them on a
-// test that declares none gets a usable answer instead of an error.
+// variables exposes a test to a qualifier, with empty collections
+// rather than absent ones.
 func variables(test model.Test) map[string]any {
 	labels := test.Labels
 	if labels == nil {
