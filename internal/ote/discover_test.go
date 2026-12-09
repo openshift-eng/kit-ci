@@ -24,7 +24,7 @@ type answers struct {
 	asked []string
 }
 
-func (a *answers) Run(_ context.Context, binary string, args ...string) ([]byte, error) {
+func (a *answers) Run(_ context.Context, binary string, args, env []string) ([]byte, error) {
 	call := binary + " " + strings.Join(args, " ")
 	a.asked = append(a.asked, call)
 	if err, failing := a.fail[args[0]]; failing {
