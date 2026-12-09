@@ -1,8 +1,6 @@
 // Package model holds what kit-ci knows about a test, whatever
 // provides it. The fields mirror the variables a suite qualifier can
-// read, so one expression means the same over a test from any
-// provider. Everything else a provider knows about a test is read
-// where it is used.
+// read; everything else is read where it is used.
 package model
 
 import "time"

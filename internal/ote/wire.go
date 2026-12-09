@@ -7,18 +7,13 @@ import (
 )
 
 // Everything the extension interface dictates lives here, and nothing
-// else does. These types are the shape of what an extension writes,
-// so they change when that interface changes; the model they are read
-// into does not, and is free to be whatever kit-ci needs.
-//
-// They are decoded from the JSON the binaries emit rather than from
-// the OTE Go API, so an extension built against a different version
-// of the framework still reads correctly.
+// else does: these types are the shape of what an extension writes,
+// and change when it does. The model they are read into is free to be
+// whatever kit-ci needs.
 
-// identity is what the info command writes. The interface uses
-// "source" for the commit an extension was built from, which is not
-// what kit-ci means by the word, so the name does not survive the
-// trip into the model.
+// identity is what the info command writes. Its "source" is the
+// commit the extension was built from, and does not survive into the
+// model.
 type identity struct {
 	APIVersion string      `json:"apiVersion"`
 	Component  component   `json:"component"`
@@ -44,10 +39,8 @@ type wireSuite struct {
 	TestTimeout time.Duration `json:"testTimeout"`
 }
 
-// spec is a test as the list command writes it. Every field a suite
-// qualifier can read is taken, whether kit-ci uses it or not: an
-// expression that selects on code locations has to work here the same
-// way it works in openshift-tests.
+// spec is a test as the list command writes it; every field a
+// qualifier can read is taken.
 type spec struct {
 	Name          string            `json:"name"`
 	OriginalName  string            `json:"originalName"`
@@ -64,9 +57,8 @@ type resources struct {
 	Timeout string `json:"timeout"`
 }
 
-// labels decodes both shapes a label set appears in: OTE marshals a
-// set as an object keyed by label, while hand-written fixtures and
-// older builds use an array.
+// labels decodes both shapes a label set appears in: an object keyed
+// by label, or an array.
 type labels []string
 
 func (l *labels) UnmarshalJSON(data []byte) error {

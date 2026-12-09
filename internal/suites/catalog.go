@@ -21,13 +21,9 @@ type Catalog struct {
 	byName map[string]*Suite
 }
 
-// NewCatalog gathers declarations into one catalogue and folds each
-// suite into the parents it declares, so asking for a parent asks for
-// everything its children select.
-//
-// A name may only be declared once: a suite is the contract between
-// whoever writes tests and whoever runs them, and two sources
-// claiming the same name means one of them is being ignored.
+// NewCatalog gathers declarations into one catalogue, folding each
+// suite into the parents it declares. A name may only be declared
+// once.
 func NewCatalog(declarations []Declaration) (*Catalog, error) {
 	catalog := &Catalog{byName: make(map[string]*Suite)}
 	// Who declared what, kept only long enough to name both sides of
@@ -57,10 +53,8 @@ func NewCatalog(declarations []Declaration) (*Catalog, error) {
 	return catalog, nil
 }
 
-// adoptOrphanParents creates the aggregates nobody declared. A
-// component attaches its suite to a parent from its own code; that
-// parent is a kit-ci concept and no extension has to know about it,
-// so the catalogue brings it into being when it is first referenced.
+// adoptOrphanParents creates the aggregates nobody declared: a
+// parent only referenced becomes a suite of its own.
 func (c *Catalog) adoptOrphanParents() {
 	for _, suite := range c.suites() {
 		for _, parent := range suite.Parents {
@@ -144,12 +138,8 @@ func (c *Catalog) Suite(name string) (Suite, error) {
 }
 
 // Select returns the tests of a suite, in the order they were given.
-//
-// A suite with no qualifiers selects nothing. The extension interface
-// reads an empty set as "everything", which is safe there because a
-// suite is always asked of the one binary that declared it; here a
-// suite reaches every provider in the run, and an aggregate that
-// nobody contributed to would quietly become "run it all".
+// A suite with no qualifiers selects nothing — unlike the extension
+// interface, which reads an empty set as everything.
 func (c *Catalog) Select(name string, tests []model.Test) ([]model.Test, error) {
 	suite, err := c.Suite(name)
 	if err != nil {

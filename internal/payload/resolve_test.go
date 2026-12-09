@@ -56,8 +56,11 @@ func releaseImage(t *testing.T, components map[string]string) v1.Image {
 	for _, name := range names {
 		tags = append(tags, fmt.Sprintf(`{"name": %q, "from": {"name": %q}}`, name, components[name]))
 	}
+	// The path is pinned literally on purpose: it is the contract
+	// with the payload image, and borrowing the implementation's
+	// constant would let a change to it pass unnoticed.
 	return image(t, map[string]string{
-		referencesPath: fmt.Sprintf(`{"spec": {"tags": [%s]}}`, strings.Join(tags, ",")),
+		"release-manifests/image-references": fmt.Sprintf(`{"spec": {"tags": [%s]}}`, strings.Join(tags, ",")),
 	})
 }
 
