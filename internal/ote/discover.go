@@ -19,9 +19,8 @@ type Discovered struct {
 	Tests      []model.Test
 }
 
-// Discover asks every binary what it is and what it advertises. Each
-// one is asked to identify itself first: locating a binary by name is
-// a guess, and this is where the guess is confirmed.
+// Discover asks every binary what it is and what it advertises,
+// identifying each one before asking.
 func Discover(ctx context.Context, run Runner, binaries []payload.Binary) (*Discovered, error) {
 	found := &Discovered{}
 	seen := make(map[string]string)
@@ -49,8 +48,7 @@ func Discover(ctx context.Context, run Runner, binaries []payload.Binary) (*Disc
 	return found, nil
 }
 
-// Declaration is this extension's suites, ready for a catalogue: the
-// extension names itself, because nobody else knows what to call it.
+// Declaration is this extension's suites, named by the extension.
 func (e *Extension) Declaration() suites.Declaration {
 	return suites.Declaration{
 		By:     "the extension " + e.Component.String(),
@@ -58,10 +56,9 @@ func (e *Extension) Declaration() suites.Declaration {
 	}
 }
 
-// Info asks a binary to identify itself, which is also how kit-ci
-// tells an extension from any other file it may have picked up.
+// Info asks a binary to identify itself.
 func Info(ctx context.Context, run Runner, binary payload.Binary) (*Extension, error) {
-	stdout, err := run.Run(ctx, binary.Path, "info")
+	stdout, err := run.Run(ctx, binary.Path, []string{"info"}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%s does not answer as a test extension: %w", binary.Source, err)
 	}
@@ -107,7 +104,7 @@ func declaredSuites(declared []wireSuite, component Component) []suites.Suite {
 
 // List asks an extension for the tests it advertises.
 func List(ctx context.Context, run Runner, extension *Extension) ([]model.Test, error) {
-	stdout, err := run.Run(ctx, extension.Binary, "list", "-o", "jsonl")
+	stdout, err := run.Run(ctx, extension.Binary, []string{"list", "-o", "jsonl"}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("listing the tests of %s: %w", extension.Component, err)
 	}
@@ -170,10 +167,7 @@ func (s spec) test(extension *Extension) (model.Test, error) {
 }
 
 // decode reads the JSON document an extension wrote, between whatever
-// it logged on the way there and whatever it logs afterwards. Finding
-// where the document ends is the decoder's job, not ours: it stops at
-// the closing brace and leaves the rest alone, so there is no need to
-// know how much noise follows, or any.
+// it logged before and after.
 func decode(stdout []byte, into any) error {
 	start := documentStart(stdout)
 	if start < 0 {
@@ -183,10 +177,8 @@ func decode(stdout []byte, into any) error {
 }
 
 // documentStart is where the JSON an extension wrote begins, or -1.
-// It is found by the line the document opens on rather than by the
-// first brace in the output, because what extensions log on their way
-// there is full of braces: one of them announces the oc command it is
-// about to run, jsonpath selector and all.
+// Found by line, not by first brace: what extensions log is full of
+// braces.
 func documentStart(stdout []byte) int {
 	for offset := 0; offset < len(stdout); {
 		line := stdout[offset:]

@@ -1,0 +1,203 @@
+package runner
+
+import (
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/openshift-eng/kit-ci/internal/model"
+	"github.com/openshift-eng/kit-ci/internal/suites"
+)
+
+// A test declares its group with the kit.group tag or a
+// kit.group:<name> label; either twice, or both disagreeing, is two
+// groups, and a test runs in one. kit.group.serial says the group's
+// tests run one at a time.
+const (
+	groupTag     = "kit.group"
+	groupLabel   = "kit.group:"
+	groupSerial  = "kit.group.serial"
+	defaultGroup = "default"
+)
+
+// A Partition is one execution: a group of a suite's tests, with
+// everything their execution asks for.
+type Partition struct {
+	// Suite and Group name the partition: the suite the tests were
+	// selected through, and the group they declared.
+	Suite string
+	Group string
+	// Tests are the partition's share, in selection order.
+	Tests []model.Test
+	// Execution is what the partition asks of whoever runs it.
+	Execution Execution
+}
+
+// Plan settles the run: which tests, in which groups, with what
+// concurrency, budget and artifacts, in what order. A run that cannot
+// settle does not get half way through settling.
+func Plan(catalog *suites.Catalog, tests []model.Test, opts Options) ([]Partition, error) {
+	normalize(&opts)
+
+	partitions := make([]Partition, 0, len(opts.Suites))
+	for _, suiteName := range opts.Suites {
+		suite, err := catalog.Suite(suiteName)
+		if err != nil {
+			return nil, err
+		}
+		selected, err := catalog.Select(suiteName, tests)
+		if err != nil {
+			return nil, err
+		}
+		if len(selected) == 0 {
+			return nil, fmt.Errorf("the suite %q selects no tests: check its qualifiers against what the sources advertise", suiteName)
+		}
+		groups, err := splitGroups(suiteName, selected)
+		if err != nil {
+			return nil, err
+		}
+
+		concurrency := suite.Parallelism
+		if concurrency == 0 {
+			concurrency = opts.ParallelTests
+		}
+		for _, groupName := range sortedKeys(groups) {
+			g := groups[groupName]
+			parallel := concurrency
+			if g.serial {
+				// A constraint wins over a budget.
+				parallel = 1
+			}
+			partitions = append(partitions, Partition{
+				Suite: suiteName,
+				Group: groupName,
+				Tests: g.tests,
+				Execution: Execution{
+					Parallelism: parallel,
+					Timeout:     suite.TestTimeout,
+					ArtifactDir: filepath.Join(opts.ArtifactDir, sanitize(suiteName), sanitize(groupName)),
+				},
+			})
+		}
+	}
+	return partitions, nil
+}
+
+// group is a suite's tests that run together: one execution, one
+// setup, normally one cluster. serial says they run one at a time.
+type group struct {
+	tests  []model.Test
+	serial bool
+}
+
+// splitGroups splits a suite's tests into the groups they declare. A
+// group reaching across sources is an error: a group is one
+// execution, and an execution is one provider. Tests declaring no
+// group run in the default group.
+func splitGroups(suite string, tests []model.Test) (map[string]group, error) {
+	groups := make(map[string]group)
+	sources := make(map[string]map[string]bool)
+	for _, test := range tests {
+		name, err := groupOf(test)
+		if err != nil {
+			return nil, fmt.Errorf("the suite %q: %w", suite, err)
+		}
+		serial := serialOf(test)
+
+		g := groups[name]
+		g.tests = append(g.tests, test)
+		// One serial member serializes everyone.
+		g.serial = g.serial || serial
+		groups[name] = g
+
+		if sources[name] == nil {
+			sources[name] = make(map[string]bool)
+		}
+		sources[name][test.Source] = true
+	}
+
+	for _, name := range sortedKeys(groups) {
+		if name == defaultGroup || len(sources[name]) < 2 {
+			continue
+		}
+		listed := make([]string, 0, len(sources[name]))
+		for source := range sources[name] {
+			listed = append(listed, fmt.Sprintf("%q", source))
+		}
+		sort.Strings(listed)
+		return nil, fmt.Errorf("the suite %q: the group %q mixes the tests of %s: a group shares one execution, and an execution is one provider",
+			suite, name, strings.Join(listed, ", "))
+	}
+	return groups, nil
+}
+
+// groupOf is the group a test runs in: the one it declares, or the
+// default.
+func groupOf(test model.Test) (string, error) {
+	declared := make(map[string]bool)
+	if name := test.Tags[groupTag]; name != "" {
+		declared[name] = true
+	}
+	for _, label := range test.Labels {
+		if name, ok := strings.CutPrefix(label, groupLabel); ok && name != "" {
+			declared[name] = true
+		}
+	}
+
+	switch len(declared) {
+	case 0:
+		return defaultGroup, nil
+	case 1:
+		for name := range declared {
+			return name, nil
+		}
+	}
+
+	listed := make([]string, 0, len(declared))
+	for name := range declared {
+		listed = append(listed, fmt.Sprintf("%q", name))
+	}
+	sort.Strings(listed)
+	return "", fmt.Errorf("the test %q declares the groups %s: a test runs in one group",
+		test.Name, strings.Join(listed, " and "))
+}
+
+// serialOf says whether a test declares its group serial: the label
+// by presence, the tag with anything but "false".
+func serialOf(test model.Test) bool {
+	if value, ok := test.Tags[groupSerial]; ok && value != "false" {
+		return true
+	}
+	for _, label := range test.Labels {
+		if label == groupSerial {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// sanitize maps a name to something usable as one directory name.
+func sanitize(name string) string {
+	mapped := make([]rune, 0, len(name))
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-':
+			mapped = append(mapped, r)
+		case r >= 'A' && r <= 'Z':
+			mapped = append(mapped, r+('a'-'A'))
+		default:
+			mapped = append(mapped, '-')
+		}
+	}
+	return strings.Trim(string(mapped), "-")
+}

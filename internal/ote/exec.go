@@ -6,26 +6,33 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // Runner runs a test binary and returns what it wrote to standard
-// output. Keeping it behind an interface is what lets this package be
-// tested without building real extensions.
+// output.
 type Runner interface {
-	Run(ctx context.Context, binary string, args ...string) ([]byte, error)
+	// Run executes the binary with the given arguments and
+	// environment, and returns what it wrote to standard output,
+	// including whatever it wrote before being killed. A failure
+	// carries the standard error with it.
+	Run(ctx context.Context, binary string, args, env []string) ([]byte, error)
 }
 
 // Command runs test binaries as child processes.
 type Command struct{}
 
-// Run executes the binary and returns its standard output. A failure
-// carries the standard error with it: when an extension refuses to do
-// something, that is where it says why.
-func (Command) Run(ctx context.Context, binary string, args ...string) ([]byte, error) {
+// Run implements Runner. A nil env inherits the parent's.
+func (Command) Run(ctx context.Context, binary string, args, env []string) ([]byte, error) {
 	command := exec.CommandContext(ctx, binary, args...)
+	// A killed process can leave children holding its pipes.
+	command.WaitDelay = 2 * time.Second
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
 	command.Stderr = &stderr
+	if env != nil {
+		command.Env = env
+	}
 
 	if err := command.Run(); err != nil {
 		return stdout.Bytes(), fmt.Errorf("%s %s: %w%s",

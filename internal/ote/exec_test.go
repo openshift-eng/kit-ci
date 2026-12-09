@@ -25,7 +25,7 @@ func script(t *testing.T, body string) string {
 func TestCommandReturnsStdout(t *testing.T) {
 	path := script(t, `echo "$@"`)
 
-	stdout, err := Command{}.Run(context.Background(), path, "list", "-o", "jsonl")
+	stdout, err := Command{}.Run(context.Background(), path, []string{"list", "-o", "jsonl"}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "list -o jsonl\n", string(stdout))
 }
@@ -35,7 +35,7 @@ func TestCommandReturnsStdout(t *testing.T) {
 func TestCommandFailureCarriesStderr(t *testing.T) {
 	path := script(t, `echo "component not found: mco" >&2; exit 1`)
 
-	_, err := Command{}.Run(context.Background(), path, "info")
+	_, err := Command{}.Run(context.Background(), path, []string{"info"}, nil)
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "component not found: mco")
 	assert.ErrorContains(t, err, "info")
@@ -46,7 +46,7 @@ func TestCommandHonoursCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := Command{}.Run(ctx, path, "list")
+	_, err := Command{}.Run(ctx, path, []string{"list"}, nil)
 	assert.Error(t, err)
 }
 
