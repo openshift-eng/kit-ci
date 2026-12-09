@@ -1,6 +1,6 @@
 all: build
 
-.PHONY: all build test lint verify verify-deps clean go-deps image image-dev
+.PHONY: all build test lint verify verify-deps clean go-deps image image-dev release-gh
 
 build:
 	hack/build.sh
@@ -27,3 +27,6 @@ image:
 
 image-dev: build
 	podman build -f Dockerfile.dev -t localhost/kit-ci:latest .
+
+release-gh:
+	hack/release-gh.sh
