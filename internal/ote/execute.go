@@ -12,9 +12,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openshift-eng/kit-ci/internal/kit"
 	"github.com/openshift-eng/kit-ci/internal/model"
 	"github.com/openshift-eng/kit-ci/internal/runner"
 )
+
+// RunEnv is what a run adds to its executions' environment: what it
+// was given on the command line, said as KIT_CI_* variables for
+// whoever builds clusters with them. Empty stays unsaid — what the
+// run was not told is not the executions' business.
+type RunEnv struct {
+	PullSecret string
+	Release    string
+	FeatureSet string
+}
 
 // Executor runs tests through the extension interface: one run-test
 // invocation per binary, one after another.
@@ -22,15 +33,18 @@ type Executor struct {
 	run Runner
 	// binaries maps a test's source to the binary that runs it.
 	binaries map[string]string
+	// runEnv is the run's environment, said out loud to every
+	// execution.
+	runEnv RunEnv
 }
 
 // NewExecutor wires an executor over what discovery found.
-func NewExecutor(run Runner, found *Discovered) *Executor {
+func NewExecutor(run Runner, found *Discovered, runEnv RunEnv) *Executor {
 	binaries := make(map[string]string, len(found.Extensions))
 	for _, extension := range found.Extensions {
 		binaries[extension.Component.String()] = extension.Binary
 	}
-	return &Executor{run: run, binaries: binaries}
+	return &Executor{run: run, binaries: binaries, runEnv: runEnv}
 }
 
 // Execute implements runner.Executor.
@@ -73,12 +87,35 @@ func (e *Executor) invoke(ctx context.Context, binary, source string, tests []mo
 	}
 
 	dir := filepath.Join(execution.ArtifactDir, sanitize(source))
-	// The interface spells this directory two ways.
 	env := append(os.Environ(),
+		// The interface spells the artifact directory three ways; they
+		// go to this invocation's subdirectory of the group's own.
 		"ARTIFACT_DIR="+dir,
 		"EXTENSION_ARTIFACT_DIR="+dir,
 		"EXTENSION_ARTIFACTS_DIR="+dir,
 	)
+	// The kit-ci contract is only said when there is a run to say it
+	// of: the canonical directory, the id, and the labels its clusters
+	// carry so the sweep can find them.
+	if execution.RunID != "" {
+		env = append(env,
+			"KIT_CI_ARTIFACT_DIR="+execution.ArtifactDir,
+			"KIT_CI_RUN_ID="+execution.RunID,
+			"KIT_CI_CLUSTER_LABELS="+kit.LabelsFor(execution.RunID),
+		)
+	}
+	// The pinned release, feature set and pull secret are said the
+	// same way: only when the run was given them, never an ambient
+	// file the tests might mistake for a pull secret.
+	if e.runEnv.Release != "" {
+		env = append(env, "KIT_CI_RELEASE_IMAGE="+e.runEnv.Release)
+	}
+	if e.runEnv.FeatureSet != "" {
+		env = append(env, "KIT_CI_FEATURE_SET="+e.runEnv.FeatureSet)
+	}
+	if e.runEnv.PullSecret != "" {
+		env = append(env, "KIT_CI_PULL_SECRET="+e.runEnv.PullSecret)
+	}
 
 	stdout, err := e.run.Run(ctx, binary, args, env)
 	results := parseResults(stdout)

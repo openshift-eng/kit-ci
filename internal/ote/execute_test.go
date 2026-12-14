@@ -27,7 +27,7 @@ list)
 	echo '{"name":"fake-fails","lifecycle":"informing"}'
 	;;
 run-test)
-	echo "{\"name\":\"fake-passes\",\"lifecycle\":\"blocking\",\"duration\":1000000,\"result\":\"passed\",\"output\":\"args: $* at $ARTIFACT_DIR\"}"
+	echo "{\"name\":\"fake-passes\",\"lifecycle\":\"blocking\",\"duration\":1000000,\"result\":\"passed\",\"output\":\"args: $* at $ARTIFACT_DIR kit:$KIT_CI_RUN_ID labels:$KIT_CI_CLUSTER_LABELS shared:$KIT_CI_ARTIFACT_DIR pulled:$KIT_CI_PULL_SECRET release:$KIT_CI_RELEASE_IMAGE features:$KIT_CI_FEATURE_SET\"}"
 	echo "{\"name\":\"fake-fails\",\"lifecycle\":\"informing\",\"duration\":2000000,\"result\":\"failed\",\"error\":\"boom\"}"
 	exit 1
 	;;
@@ -46,7 +46,7 @@ func discovered(t *testing.T, path string) *Discovered {
 func TestExecuteRunsASuite(t *testing.T) {
 	found := discovered(t, script(t, extension))
 
-	results, err := NewExecutor(Command{}, found).Execute(context.Background(), found.Tests,
+	results, err := NewExecutor(Command{}, found, RunEnv{}).Execute(context.Background(), found.Tests,
 		runner.Execution{Parallelism: 2, Timeout: 5 * time.Minute, ArtifactDir: "/artifacts"})
 	require.NoError(t, err, "a non-zero exit is how the command reports failed tests")
 	require.Len(t, results, 2)
@@ -66,19 +66,29 @@ func TestExecuteRunsASuite(t *testing.T) {
 // The concurrency and the timeout are the suite's words, said out
 // loud: the command's own default is ten, which is a lot to do to a
 // cluster nobody asked. The artifact directory is spelled all three
-// ways consumers read it.
+// ways consumers read it, and the kit-ci contract — the group's own
+// directory, the run id, the labels its clusters carry, the pinned
+// release and pull secret — is said whenever there is a run to say
+// it of.
 func TestExecuteSaysTheSuiteOutOfLoud(t *testing.T) {
 	found := discovered(t, script(t, extension))
 
-	results, err := NewExecutor(Command{}, found).Execute(context.Background(), found.Tests,
-		runner.Execution{Parallelism: 2, Timeout: 5 * time.Minute, ArtifactDir: "/artifacts"})
+	results, err := NewExecutor(Command{}, found, RunEnv{PullSecret: "/secret/pull-secret", Release: "quay.test/ocp:fake", FeatureSet: "TechPreviewNoUpgrade"}).Execute(context.Background(), found.Tests,
+		runner.Execution{Parallelism: 2, Timeout: 5 * time.Minute, ArtifactDir: "/artifacts", RunID: "r1"})
 	require.NoError(t, err)
 
 	output := results[0].Output
+	assert.Contains(t, output, "pulled:/secret/pull-secret", "the pinned pull secret is passed through")
+	assert.Contains(t, output, "release:quay.test/ocp:fake", "the release under test is passed through")
+	assert.Contains(t, output, "features:TechPreviewNoUpgrade", "the pinned feature set is passed through")
 	assert.Contains(t, output, "-c 2")
 	assert.Contains(t, output, "--timeout 5m0s")
 	assert.Contains(t, output, "/artifacts/openshift-payload-fake",
 		"the artifact dir is per invocation, under the suite's, named after the source")
+	assert.Contains(t, output, "kit:r1", "the execution's id is said")
+	assert.Contains(t, output, "labels:kitci.openshift.io/run-id=r1",
+		"the cluster labels are pre-formed, carried verbatim")
+	assert.Contains(t, output, "shared:/artifacts", "KIT_CI_ARTIFACT_DIR is the group's own directory")
 }
 
 // A suite reaching several extensions is several invocations, and
@@ -93,7 +103,7 @@ func TestExecuteSplitsASuiteByExtension(t *testing.T) {
 	foundOne.Extensions = append(foundOne.Extensions, foundTwo.Extensions...)
 	foundOne.Tests = append(foundOne.Tests, foundTwo.Tests...)
 
-	executor := NewExecutor(Command{}, foundOne)
+	executor := NewExecutor(Command{}, foundOne, RunEnv{})
 	results, err := executor.Execute(context.Background(), foundOne.Tests,
 		runner.Execution{Parallelism: 1, ArtifactDir: "/artifacts"})
 	require.NoError(t, err)
@@ -125,7 +135,7 @@ func TestExecuteKeepsResultsWhenKilled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 
-	results, err := NewExecutor(Command{}, found).Execute(ctx, found.Tests,
+	results, err := NewExecutor(Command{}, found, RunEnv{}).Execute(ctx, found.Tests,
 		runner.Execution{Parallelism: 1, ArtifactDir: "/artifacts"})
 	require.ErrorContains(t, err, "context deadline exceeded")
 	require.Len(t, results, 1, "the result written before the kill survives")
@@ -135,7 +145,7 @@ func TestExecuteKeepsResultsWhenKilled(t *testing.T) {
 func TestExecuteRejectsATestItCannotRun(t *testing.T) {
 	found := discovered(t, script(t, extension))
 
-	_, err := NewExecutor(Command{}, found).Execute(context.Background(),
+	_, err := NewExecutor(Command{}, found, RunEnv{}).Execute(context.Background(),
 		[]model.Test{{Name: "stray", Source: "openshift:payload:nobody"}},
 		runner.Execution{Parallelism: 1})
 	assert.ErrorContains(t, err, `no test binary provides the tests of "openshift:payload:nobody"`)
@@ -168,7 +178,7 @@ esac
 func TestExecuteSkipsTheNoise(t *testing.T) {
 	found := discovered(t, script(t, noisy))
 
-	results, err := NewExecutor(Command{}, found).Execute(context.Background(), found.Tests,
+	results, err := NewExecutor(Command{}, found, RunEnv{}).Execute(context.Background(), found.Tests,
 		runner.Execution{Parallelism: 1, ArtifactDir: "/artifacts"})
 	require.NoError(t, err)
 
