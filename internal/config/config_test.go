@@ -104,11 +104,30 @@ func TestApplyReplacesSources(t *testing.T) {
 		Release: "quay.io/old:1",
 		Sources: []Source{{Component: "mco"}, {Component: "cvo"}},
 	}
-	require.NoError(t, cfg.Apply(Overrides{Release: "quay.io/new:2", Component: "etcd"}))
+	require.NoError(t, cfg.Apply(Overrides{Release: "quay.io/new:2", Component: []string{"etcd"}}))
 
 	assert.Equal(t, "quay.io/new:2", cfg.Release)
 	assert.Equal(t, []Source{{Component: "etcd"}}, cfg.Sources,
 		"a selector on the command line replaces the configured sources")
+}
+
+// Several components are one source each, in the order they were given,
+// and a path declared next to a single component still applies to it.
+func TestApplySeveralComponents(t *testing.T) {
+	cfg := &Config{Version: Version, Release: "quay.io/new:2", Sources: []Source{{Binary: "./x"}}}
+	require.NoError(t, cfg.Apply(Overrides{
+		Release:   "quay.io/new:3",
+		Component: []string{"mco", "cvo", "etcd"},
+	}))
+	assert.Equal(t, "quay.io/new:3", cfg.Release)
+	assert.Equal(t, []Source{{Component: "mco"}, {Component: "cvo"}, {Component: "etcd"}}, cfg.Sources)
+
+	cfg = &Config{Version: Version}
+	require.NoError(t, cfg.Apply(Overrides{
+		Component: []string{"mco"},
+		Path:      "/usr/bin/machine-config-tests-ext.gz",
+	}))
+	assert.Equal(t, []Source{{Component: "mco", Path: "/usr/bin/machine-config-tests-ext.gz"}}, cfg.Sources)
 }
 
 func TestApplyKeepsSourcesWithoutSelector(t *testing.T) {
@@ -122,8 +141,9 @@ func TestApplyErrors(t *testing.T) {
 		overrides Overrides
 		want      string
 	}{
-		"two selectors": {Overrides{Component: "mco", Binary: "./x"}, "mutually exclusive"},
-		"orphan path":   {Overrides{Path: "/usr/bin/x"}, "--path needs"},
+		"two selectors":                  {Overrides{Component: []string{"mco"}, Binary: "./x"}, "mutually exclusive"},
+		"orphan path":                    {Overrides{Path: "/usr/bin/x"}, "--path needs"},
+		"path across several components": {Overrides{Component: []string{"mco", "cvo"}, Path: "/usr/bin/x"}, "--path needs exactly one"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

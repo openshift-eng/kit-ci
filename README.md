@@ -54,6 +54,7 @@ committed configuration at the payload it just built:
 ```bash
 kit-ci payload extract --release "$PAYLOAD"            # same sources, new payload
 kit-ci payload extract --component machine-config-operator  # replaces the sources
+kit-ci payload extract --component mco,cluster-node-tuning-operator  # several, comma-separated or repeated
 kit-ci payload extract --image quay.io/mco/mco:pr-123
 kit-ci payload extract --binary ./bin/machine-config-tests-ext
 ```
