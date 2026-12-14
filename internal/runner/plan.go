@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"crypto/rand"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -58,16 +59,24 @@ func Plan(catalog *suites.Catalog, tests []model.Test, opts Options) ([]Partitio
 			return nil, err
 		}
 
-		concurrency := suite.Parallelism
-		if concurrency == 0 {
-			concurrency = opts.ParallelTests
-		}
 		for _, groupName := range sortedKeys(groups) {
 			g := groups[groupName]
-			parallel := concurrency
+			parallel := suite.Parallelism
+			if parallel == 0 {
+				// The run's cap when it says one, and the group's own
+				// size when it says nothing: parallel is the default.
+				parallel = opts.ParallelTests
+				if parallel <= 0 {
+					parallel = len(g.tests)
+				}
+			}
 			if g.serial {
 				// A constraint wins over a budget.
 				parallel = 1
+			}
+			runID, err := runIDFor(opts.RunID, groupName)
+			if err != nil {
+				return nil, fmt.Errorf("the suite %q, the group %q: %w", suiteName, groupName, err)
 			}
 			partitions = append(partitions, Partition{
 				Suite: suiteName,
@@ -76,7 +85,8 @@ func Plan(catalog *suites.Catalog, tests []model.Test, opts Options) ([]Partitio
 				Execution: Execution{
 					Parallelism: parallel,
 					Timeout:     suite.TestTimeout,
-					ArtifactDir: filepath.Join(opts.ArtifactDir, sanitize(suiteName), sanitize(groupName)),
+					RunID:       runID,
+					ArtifactDir: filepath.Join(opts.ArtifactDir, sanitize(suiteName), sanitize(groupName), runID),
 				},
 			})
 		}
@@ -175,6 +185,33 @@ func serialOf(test model.Test) bool {
 		}
 	}
 	return false
+}
+
+// runIDFor is the execution id of one group. Unpinned it is fresh:
+// the id names unguessable state and the clusters the sweep retires,
+// so no two executions share one. Pinned it is the run's id carved
+// per group — a rerun rejoins the same environments — but still
+// unique per group, or concurrent groups would sweep each other.
+func runIDFor(pinned, group string) (string, error) {
+	if pinned == "" {
+		return newRunID()
+	}
+	id := sanitize(pinned + "-" + group)
+	if id == "" {
+		return "", fmt.Errorf("the pinned run id %q says nothing", pinned)
+	}
+	return id, nil
+}
+
+// newRunID mints one: a UUID, without opinion on whose.
+func newRunID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("minting a run id: %w", err)
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
 func sortedKeys[V any](m map[string]V) []string {

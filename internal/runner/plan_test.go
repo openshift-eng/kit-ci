@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
@@ -33,16 +35,16 @@ func TestPlanPartitionsTheGroups(t *testing.T) {
 
 	partitions, err := Plan(oneSuite(t, suites.Suite{
 		Name: "suite/mco", Qualifiers: []string{`source == "mco"`},
-	}), all, Options{Suites: []string{"suite/mco"}, ArtifactDir: "/artifacts"})
+	}), all, Options{Suites: []string{"suite/mco"}, ArtifactDir: "/artifacts", RunID: "pinned"})
 	require.NoError(t, err)
 
 	assert.Equal(t, []Partition{
 		{Suite: "suite/mco", Group: "default", Tests: []model.Test{all[3]},
-			Execution: Execution{Parallelism: 1, ArtifactDir: "/artifacts/suite-mco/default"}},
+			Execution: Execution{Parallelism: 1, RunID: "pinned-default", ArtifactDir: "/artifacts/suite-mco/default/pinned-default"}},
 		{Suite: "suite/mco", Group: "one", Tests: []model.Test{all[0], all[1]},
-			Execution: Execution{Parallelism: 1, ArtifactDir: "/artifacts/suite-mco/one"}},
+			Execution: Execution{Parallelism: 2, RunID: "pinned-one", ArtifactDir: "/artifacts/suite-mco/one/pinned-one"}},
 		{Suite: "suite/mco", Group: "two", Tests: []model.Test{all[2]},
-			Execution: Execution{Parallelism: 1, ArtifactDir: "/artifacts/suite-mco/two"}},
+			Execution: Execution{Parallelism: 1, RunID: "pinned-two", ArtifactDir: "/artifacts/suite-mco/two/pinned-two"}},
 	}, partitions)
 }
 
@@ -75,14 +77,15 @@ func TestPlanPassesTheSuitesWords(t *testing.T) {
 		Name: "suite/mco", Qualifiers: []string{`source == "mco"`},
 		Parallelism: 7, TestTimeout: time.Hour,
 	}), []model.Test{{Name: "t1", Source: "mco"}},
-		Options{Suites: []string{"suite/mco"}, ParallelTests: 3, ArtifactDir: "/artifacts"})
+		Options{Suites: []string{"suite/mco"}, ParallelTests: 3, ArtifactDir: "/artifacts", RunID: "pinned"})
 	require.NoError(t, err)
 
 	require.Len(t, partitions, 1)
 	assert.Equal(t, Execution{
 		Parallelism: 7,
 		Timeout:     time.Hour,
-		ArtifactDir: "/artifacts/suite-mco/default",
+		RunID:       "pinned-default",
+		ArtifactDir: "/artifacts/suite-mco/default/pinned-default",
 	}, partitions[0].Execution, "the suite's own parallelism wins over the run's")
 }
 
@@ -147,13 +150,47 @@ func TestPlanTreatsColonSerialAsAName(t *testing.T) {
 	partitions, err := Plan(oneSuite(t, suites.Suite{
 		Name: "suite/mco", Qualifiers: []string{`source == "mco"`}, Parallelism: 4,
 	}), []model.Test{{Name: "n1", Source: "mco", Labels: []string{"kit.group:serial"}}},
-		Options{Suites: []string{"suite/mco"}, ArtifactDir: "/artifacts"})
+		Options{Suites: []string{"suite/mco"}, ArtifactDir: "/artifacts", RunID: "pinned"})
 	require.NoError(t, err)
 
 	require.Len(t, partitions, 1)
 	assert.Equal(t, "serial", partitions[0].Group)
 	assert.Equal(t, 4, partitions[0].Execution.Parallelism, "no flag was declared, only a name")
-	assert.Equal(t, "/artifacts/suite-mco/serial", partitions[0].Execution.ArtifactDir)
+	assert.Equal(t, "/artifacts/suite-mco/serial/pinned-serial", partitions[0].Execution.ArtifactDir)
+}
+
+// Unpinned, every group of every run gets a fresh id: the id names
+// unguessable state and unguessable clusters, so no execution ever
+// rejoins another's.
+func TestPlanGivesFreshRunIDs(t *testing.T) {
+	all := []model.Test{
+		{Name: "a", Source: "mco", Tags: map[string]string{"kit.group": "one"}},
+		{Name: "b", Source: "mco", Tags: map[string]string{"kit.group": "two"}},
+	}
+	first, err := Plan(oneSuite(t, suites.Suite{
+		Name: "suite/mco", Qualifiers: []string{`source == "mco"`},
+	}), all, Options{Suites: []string{"suite/mco"}, ArtifactDir: "/artifacts"})
+	require.NoError(t, err)
+	second, err := Plan(oneSuite(t, suites.Suite{
+		Name: "suite/mco", Qualifiers: []string{`source == "mco"`},
+	}), all, Options{Suites: []string{"suite/mco"}, ArtifactDir: "/artifacts"})
+	require.NoError(t, err)
+
+	uuid := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	ids := make(map[string]bool)
+	for _, partitions := range [][]Partition{first, second} {
+		for _, p := range partitions {
+			assert.Regexp(t, uuid, p.Execution.RunID, "a fresh run id is a UUID")
+			assert.False(t, ids[p.Execution.RunID], "a run reuses the id %q", p.Execution.RunID)
+			ids[p.Execution.RunID] = true
+
+			// The id is a folder of the artifacts, under the
+			// group's: unguessable, so nothing outside rejoins it.
+			assert.Equal(t, filepath.Join("/artifacts", "suite-mco", p.Group, p.Execution.RunID),
+				p.Execution.ArtifactDir)
+		}
+	}
+	assert.Len(t, ids, 4, "two groups, two plans, four different ids")
 }
 
 // Declaring two groups — twice by label, or by tag and label — is

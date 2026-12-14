@@ -26,9 +26,19 @@ type Execution struct {
 	Parallelism int
 	// Timeout bounds the execution. Zero means no bound.
 	Timeout time.Duration
-	// ArtifactDir is where the group's artifacts belong.
+	// ArtifactDir is where the group's artifacts belong, unique to
+	// the execution: nothing outside the group ever rejoins it.
 	ArtifactDir string
+	// RunID identifies the execution: what its KIT_CI_CLUSTER_LABELS
+	// claims and the sweep retires when the group returns. It is
+	// never empty from a plan.
+	RunID string
 }
+
+// A SweepFunc retires what a group execution built, through its run
+// id, once the group returns — whatever it returned. It answers with
+// the names it matched, kept standing or not.
+type SweepFunc func(ctx context.Context, runID string) ([]string, error)
 
 // Options configure one run.
 type Options struct {
@@ -38,7 +48,17 @@ type Options struct {
 	// ParallelTests is the concurrency of a group the suite declares
 	// none for.
 	ParallelTests int
-	ArtifactDir   string
+	// ArtifactDir is the root of every group's artifacts.
+	ArtifactDir string
+	// RunID, when set, fixes every group's run id — the same id
+	// carved per group — so a rerun of the same suites rejoins the
+	// environments the run built. Empty is a fresh id per group.
+	RunID string
+	// Sweeper, when set, is called once per group, after it returns.
+	Sweeper SweepFunc
+	// OnSweep, when set, reports what a sweep did: names first, and
+	// what went wrong.
+	OnSweep func(runID string, names []string, err error)
 	// OnResult, when set, is called once per result as groups finish.
 	OnResult func(model.Result)
 }
@@ -68,11 +88,15 @@ func Run(ctx context.Context, catalog *suites.Catalog, tests []model.Test, execu
 		mu      sync.Mutex
 		results []model.Result
 	)
-	// Workers pull partitions in order, so a serial run is a
-	// reproducible one.
+	// Workers pull partitions in order; how many pull at once is the
+	// run's bound on live clusters — zero is every group.
+	workers := opts.ParallelGroups
+	if workers <= 0 || workers > len(partitions) {
+		workers = len(partitions)
+	}
 	jobs := make(chan Partition)
 	var wg sync.WaitGroup
-	for i := 0; i < opts.ParallelGroups; i++ {
+	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -95,6 +119,7 @@ func Run(ctx context.Context, catalog *suites.Catalog, tests []model.Test, execu
 							opts.OnResult(result)
 						}
 					}
+					sweep(ctx, opts, p.Execution.RunID)
 				}
 			}
 		}()
@@ -116,6 +141,23 @@ func Run(ctx context.Context, catalog *suites.Catalog, tests []model.Test, execu
 		return summary, results, fmt.Errorf("run interrupted: %w", ctx.Err())
 	}
 	return summary, results, nil
+}
+
+// sweep retires what a group execution built, whatever its outcome:
+// a failed group is swept as readily as a clean one, and so is an
+// interrupted run — the interrupt must not leak its clusters. A
+// cancellation that stopped the group does not stop the sweep.
+func sweep(ctx context.Context, opts Options, runID string) {
+	if opts.Sweeper == nil || runID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+	defer cancel()
+
+	names, err := opts.Sweeper(ctx, runID)
+	if opts.OnSweep != nil {
+		opts.OnSweep(runID, names, err)
+	}
 }
 
 // reconcile matches what was asked against what came back: a test
@@ -172,11 +214,14 @@ func summarize(opts Options, partitions []Partition, results []model.Result) Sum
 }
 
 func normalize(opts *Options) {
-	if opts.ParallelGroups < 1 {
-		opts.ParallelGroups = 1
+	// Parallel defaults are parallel: every group, every test of a
+	// group. The flags are caps, and kit.group.serial is the
+	// constraint that wins over both.
+	if opts.ParallelGroups < 0 {
+		opts.ParallelGroups = 0
 	}
-	if opts.ParallelTests < 1 {
-		opts.ParallelTests = 1
+	if opts.ParallelTests < 0 {
+		opts.ParallelTests = 0
 	}
 	if opts.ArtifactDir == "" {
 		opts.ArtifactDir = "artifacts"

@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/openshift-eng/kit-ci/internal/kit"
 	"github.com/openshift-eng/kit-ci/internal/model"
 	"github.com/openshift-eng/kit-ci/internal/ote"
 	"github.com/openshift-eng/kit-ci/internal/runner"
@@ -18,6 +19,9 @@ var (
 	parallelGroups int
 	parallelTests  int
 	artifactsDir   string
+	runID          string
+	featureSet     string
+	keepClusters   bool
 )
 
 var runCmd = &cobra.Command{
@@ -25,12 +29,14 @@ var runCmd = &cobra.Command{
 	Short: "Run the tests the named suites select",
 	Long: `Run the tests the named suites select.
 
-Each group of tests a suite selects — declared with the kit.group tag
-or a kit.group:<name> label — is one execution: one run-test
-invocation per extension, with the suite's concurrency and timeout.
-The tests of a group share what their setup builds, normally one
-cluster. kit.group.serial runs the group one test at a time, whatever
-the suite's concurrency.
+Tests run in the groups they declare — the kit.group tag or a
+kit.group:<name> label — and a group is one execution, normally one
+cluster: everything runs at once, capped only by the flags or by a
+group that declares kit.group.serial.
+
+The clusters a group builds are ephemeral: destroyed when the group
+returns, unless --keep-clusters keeps them. A pinned --run-id
+rejoins what a previous run built.
 
 A test that never answered is reported as failed rather than
 missing; non-fatal failures do not fail the run.`,
@@ -44,14 +50,31 @@ missing; non-fatal failures do not fail the run.`,
 			return err
 		}
 
+		sweeper := &kit.Sweeper{Keep: keepClusters}
 		summary, _, err := runner.Run(ctx, catalog, found.Tests,
-			ote.NewExecutor(ote.Command{}, found), runner.Options{
+			ote.NewExecutor(ote.Command{}, found, ote.RunEnv{
+				PullSecret: options.pullSecret,
+				Release:    options.release,
+				FeatureSet: featureSet,
+			}), runner.Options{
 				Suites:         args,
 				ParallelGroups: parallelGroups,
 				ParallelTests:  parallelTests,
 				ArtifactDir:    artifactsDir,
+				RunID:          runID,
+				Sweeper:        sweeper.Sweep,
 				OnResult: func(result model.Result) {
 					report(cmd, result)
+				},
+				OnSweep: func(id string, names []string, err error) {
+					if err != nil {
+						cmd.Printf("WARN  sweeping the clusters of %s: %s\n", id, indent(err.Error()))
+					}
+					if keepClusters {
+						for _, name := range names {
+							cmd.Printf("KEPT  %s\n", name)
+						}
+					}
 				},
 			})
 		if err != nil {
@@ -88,10 +111,11 @@ func indent(text string) string {
 
 func init() {
 	bindSourceFlags(runCmd)
-	runCmd.Flags().IntVar(&parallelGroups, "parallel-groups", 1,
-		"how many groups run at once, which bounds how many clusters exist at once")
-	runCmd.Flags().IntVar(&parallelTests, "parallel-tests", 1,
-		"concurrency of a group the suite declares none for")
+	runCmd.Flags().IntVar(&parallelGroups, "parallel-groups", 0, "groups running at once; zero is all")
+	runCmd.Flags().IntVar(&parallelTests, "parallel-tests", 0, "tests of a group running at once; zero is all")
 	runCmd.Flags().StringVar(&artifactsDir, "artifacts", "artifacts", "root artifact directory")
+	runCmd.Flags().StringVar(&featureSet, "feature-set", "", "feature set of the clusters the tests build")
+	runCmd.Flags().StringVar(&runID, "run-id", "", "fixed run id, to rejoin a previous run")
+	runCmd.Flags().BoolVar(&keepClusters, "keep-clusters", false, "keep the groups' clusters instead of sweeping them")
 	rootCmd.AddCommand(runCmd)
 }
