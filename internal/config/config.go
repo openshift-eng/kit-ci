@@ -98,10 +98,10 @@ func Parse(data []byte) (*Config, error) {
 
 // Overrides are the command line values that patch a configuration.
 // A source selector replaces the configured sources entirely, so a job
-// can aim a committed configuration at one component.
+// can aim a committed configuration at a selection of components.
 type Overrides struct {
 	Release   string
-	Component string
+	Component []string
 	Image     string
 	Binary    string
 	Path      string
@@ -114,21 +114,29 @@ func (c *Config) Apply(o Overrides) error {
 	}
 
 	var selected int
-	for _, selector := range []string{o.Component, o.Image, o.Binary} {
-		if selector != "" {
-			selected++
-		}
+	if len(o.Component) > 0 {
+		selected++
+	}
+	if o.Image != "" {
+		selected++
+	}
+	if o.Binary != "" {
+		selected++
 	}
 	switch {
 	case selected > 1:
 		return errors.New("--component, --image and --binary are mutually exclusive")
-	case selected == 1:
-		c.Sources = []Source{{
-			Component: o.Component,
-			Image:     o.Image,
-			Binary:    o.Binary,
-			Path:      o.Path,
-		}}
+	case len(o.Component) > 1 && o.Path != "":
+		return errors.New("--path needs exactly one --component")
+	case len(o.Component) > 0:
+		c.Sources = make([]Source, 0, len(o.Component))
+		for _, component := range o.Component {
+			c.Sources = append(c.Sources, Source{Component: component, Path: o.Path})
+		}
+	case o.Image != "":
+		c.Sources = []Source{{Image: o.Image, Path: o.Path}}
+	case o.Binary != "":
+		c.Sources = []Source{{Binary: o.Binary, Path: o.Path}}
 	case o.Path != "":
 		return errors.New("--path needs --component or --image")
 	}

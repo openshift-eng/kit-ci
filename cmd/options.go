@@ -23,7 +23,7 @@ var fileSystem = afero.NewOsFs()
 var options struct {
 	configFile string
 	release    string
-	component  string
+	component  []string
 	image      string
 	binary     string
 	path       string
@@ -36,7 +36,8 @@ func bindSourceFlags(cmd *cobra.Command) {
 	flags.StringVar(&options.configFile, "config", "",
 		"configuration file (default "+config.DefaultFile+" in the working directory, when it exists)")
 	flags.StringVar(&options.release, "release", "", "release payload under test")
-	flags.StringVar(&options.component, "component", "", "take tests from this release component only")
+	flags.StringSliceVar(&options.component, "component", nil,
+		"take tests from these release components only, comma-separated or repeated")
 	flags.StringVar(&options.image, "image", "", "take tests from this image only")
 	flags.StringVar(&options.binary, "binary", "", "take tests from this local test binary only")
 	flags.StringVar(&options.path, "path", "", "path of the test binary inside the image, skipping the name convention")
