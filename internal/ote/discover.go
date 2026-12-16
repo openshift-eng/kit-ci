@@ -81,6 +81,8 @@ func Info(ctx context.Context, run Runner, binary payload.Binary) (*Extension, e
 		Source:     binary.Source,
 		APIVersion: identity.APIVersion,
 		Component:  component,
+		Commit:     identity.Source.Commit,
+		SourceURL:  identity.Source.SourceURL,
 		Suites:     declaredSuites(identity.Suites, component),
 	}, nil
 }

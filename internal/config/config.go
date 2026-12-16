@@ -20,12 +20,18 @@ const Version = "v1"
 // DefaultFile is the file kit-ci reads when no path is given.
 const DefaultFile = "kit-ci.yaml"
 
+// DefaultJUnitTestSuite is the test suite name of the jUnit reports
+// when none is configured.
+const DefaultJUnitTestSuite = "openshift-integration"
+
 // Config is a kit-ci configuration file.
 type Config struct {
 	Version string `yaml:"version"`
 	// Release is the payload image components are resolved against.
 	// Sources that name a component need it; the others ignore it.
 	Release string `yaml:"release,omitempty"`
+	// JUnitTestSuite is the test suite name of the jUnit reports.
+	JUnitTestSuite string `yaml:"junitTestSuite,omitempty"`
 	// Sources are the places tests come from. The list is explicit on
 	// purpose: only what it names is read, and the release itself is
 	// never combed for tests.
@@ -100,17 +106,25 @@ func Parse(data []byte) (*Config, error) {
 // A source selector replaces the configured sources entirely, so a job
 // can aim a committed configuration at a selection of components.
 type Overrides struct {
-	Release   string
-	Component []string
-	Image     string
-	Binary    string
-	Path      string
+	Release        string
+	JUnitTestSuite string
+	Component      []string
+	Image          string
+	Binary         string
+	Path           string
 }
 
-// Apply patches the configuration with the command line values.
+// Apply patches the configuration with the command line values, and
+// defaults what neither says.
 func (c *Config) Apply(o Overrides) error {
 	if o.Release != "" {
 		c.Release = o.Release
+	}
+	if o.JUnitTestSuite != "" {
+		c.JUnitTestSuite = o.JUnitTestSuite
+	}
+	if c.JUnitTestSuite == "" {
+		c.JUnitTestSuite = DefaultJUnitTestSuite
 	}
 
 	var selected int

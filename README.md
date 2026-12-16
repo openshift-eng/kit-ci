@@ -106,6 +106,11 @@ never answered — a process that died mid-group — is reported as failed
 with the reason, not left out. Failures of `informing` tests are
 reported but do not fail the run; anything else does.
 
+Every run writes a JUnit XML report to `artifacts/junit/`
+(`--junit-dir`), with all its tests in one test suite named
+`openshift-integration` (`--junit-testsuite`, or `junitTestSuite` in
+the configuration).
+
 Extracted binaries are decompressed, made executable and kept in
 `~/.local/share/openshift-kit-ci/cache`, keyed by the digest of the
 image they came from, so a payload is downloaded once. `--no-cache`

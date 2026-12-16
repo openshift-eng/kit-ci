@@ -328,3 +328,30 @@ func TestPlanReadsSerialLeniently(t *testing.T) {
 		})
 	}
 }
+
+// A test runs once per run: a parent suite selects everything its
+// children do — the aggregation is the point of parents — so parent
+// and child together would run their shared tests twice. Refused,
+// like everything else a run cannot do: run them as two runs.
+func TestPlanRefusesASuiteAndItsParent(t *testing.T) {
+	built, err := suites.NewCatalog([]suites.Declaration{{By: "the tests", Suites: []suites.Suite{
+		{Name: "openshift/mco/integration"},
+		{Name: "openshift/mco/smoke", Qualifiers: []string{`"smoke" in labels`}, Parents: []string{"openshift/mco/integration"}},
+	}}})
+	require.NoError(t, err, "the parent adopts its child's qualifiers, which is the aggregation")
+
+	_, err = Plan(built, []model.Test{{Name: "a-smoke-test", Source: "mco", Labels: []string{"smoke"}}},
+		Options{Suites: []string{"openshift/mco/integration", "openshift/mco/smoke"}, ArtifactDir: "/artifacts"})
+	assert.ErrorContains(t, err,
+		`the suite "openshift/mco/integration" and the suite "openshift/mco/smoke" both select the test "a-smoke-test"`)
+}
+
+// A suite named twice is named once: the run does not do it twice.
+func TestPlanNamesASuiteOnce(t *testing.T) {
+	partitions, err := Plan(oneSuite(t, suites.Suite{
+		Name: "suite/mco", Qualifiers: []string{`source == "mco"`},
+	}), []model.Test{{Name: "t1", Source: "mco"}},
+		Options{Suites: []string{"suite/mco", "suite/mco"}, ArtifactDir: "/artifacts"})
+	require.NoError(t, err, "the suite is named once, not run twice")
+	assert.Len(t, partitions, 1)
+}

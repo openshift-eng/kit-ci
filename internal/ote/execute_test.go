@@ -27,8 +27,8 @@ list)
 	echo '{"name":"fake-fails","lifecycle":"informing"}'
 	;;
 run-test)
-	echo "{\"name\":\"fake-passes\",\"lifecycle\":\"blocking\",\"duration\":1000000,\"result\":\"passed\",\"output\":\"args: $* at $ARTIFACT_DIR kit:$KIT_CI_RUN_ID labels:$KIT_CI_CLUSTER_LABELS shared:$KIT_CI_ARTIFACT_DIR pulled:$KIT_CI_PULL_SECRET release:$KIT_CI_RELEASE_IMAGE features:$KIT_CI_FEATURE_SET\"}"
-	echo "{\"name\":\"fake-fails\",\"lifecycle\":\"informing\",\"duration\":2000000,\"result\":\"failed\",\"error\":\"boom\"}"
+	echo "{\"name\":\"fake-passes\",\"lifecycle\":\"blocking\",\"duration\":1,\"result\":\"passed\",\"startTime\":\"2026-12-16 10:00:00.000000 UTC\",\"endTime\":\"2026-12-16 10:00:01.000000 UTC\",\"output\":\"args: $* at $ARTIFACT_DIR kit:$KIT_CI_RUN_ID labels:$KIT_CI_CLUSTER_LABELS shared:$KIT_CI_ARTIFACT_DIR pulled:$KIT_CI_PULL_SECRET release:$KIT_CI_RELEASE_IMAGE features:$KIT_CI_FEATURE_SET\"}"
+	echo "{\"name\":\"fake-fails\",\"lifecycle\":\"informing\",\"duration\":2,\"result\":\"failed\",\"error\":\"boom\"}"
 	exit 1
 	;;
 esac
@@ -55,11 +55,19 @@ func TestExecuteRunsASuite(t *testing.T) {
 	assert.Equal(t, "fake-passes", passes.Name)
 	assert.Equal(t, model.StatusPassed, passes.Status)
 	assert.True(t, passes.Fatal, `the interface's "blocking" is fatal`)
-	assert.Equal(t, time.Millisecond, passes.Duration)
+	assert.Equal(t, time.Second, passes.Duration, "the timestamps say how long, whatever unit duration is in")
+	start := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 12, 16, 10, 0, 1, 0, time.UTC)
+	assert.Equal(t, &start, passes.StartTime, "when the test ran is read, the dbtime format")
+	assert.Equal(t, &end, passes.EndTime)
+	assert.Equal(t, "openshift:payload:fake", passes.Source,
+		"the source is the executor's stamp, what chose the binary")
 
 	assert.Equal(t, "fake-fails", fails.Name)
 	assert.Equal(t, model.StatusFailed, fails.Status)
 	assert.Equal(t, "boom", fails.Error)
+	assert.Equal(t, 2*time.Millisecond, fails.Duration, "with no timestamps, duration is milliseconds")
+	assert.Nil(t, fails.StartTime, "what the extension never said stays unsaid")
 	assert.False(t, fails.IsFatal(), "an informing failure does not block the run")
 }
 
@@ -123,7 +131,7 @@ list)
 	echo '{"name":"fake-passes","lifecycle":"blocking"}'
 	;;
 run-test)
-	echo '{"name":"fake-passes","lifecycle":"blocking","duration":1000000,"result":"passed"}'
+	echo '{"name":"fake-passes","lifecycle":"blocking","duration":1,"result":"passed"}'
 	sleep 30
 	;;
 esac
@@ -166,11 +174,11 @@ list)
 	;;
 run-test)
 	echo "I1204 running the tests"
-	echo '{"name":"fake-passes","lifecycle":"blocking","duration":1000000,"result":"passed"}'
+	echo '{"name":"fake-passes","lifecycle":"blocking","duration":1,"result":"passed"}'
 	echo '{"level":"info","msg":"etcd is configured"}'
 	echo "not json at all"
 	echo '{"result":"no name"}'
-	echo '{"name":"fake-skips","lifecycle":"blocking","duration":2000000,"result":"skipped"}'
+	echo '{"name":"fake-skips","lifecycle":"blocking","duration":2,"result":"skipped"}'
 	;;
 esac
 `
@@ -186,6 +194,65 @@ func TestExecuteSkipsTheNoise(t *testing.T) {
 	assert.Equal(t, "fake-passes", results[0].Name)
 	assert.Equal(t, "fake-skips", results[1].Name)
 	assert.Equal(t, model.StatusSkipped, results[1].Status)
+}
+
+// An extension writes the duration in milliseconds from one path and
+// in nanoseconds from the other, so a test is as long as its
+// timestamps say: 74 seconds either way.
+const units = `
+case "$1" in
+info)
+	echo '{"apiVersion":"v1.1","component":{"product":"openshift","type":"payload","name":"fake"}}'
+	;;
+list)
+	echo '{"name":"in-milliseconds","lifecycle":"blocking"}'
+	echo '{"name":"in-nanoseconds","lifecycle":"blocking"}'
+	;;
+run-test)
+	echo '{"name":"in-milliseconds","lifecycle":"blocking","duration":74000,"result":"passed","startTime":"2026-12-16 08:59:09.000000 UTC","endTime":"2026-12-16 09:00:23.000000 UTC"}'
+	echo '{"name":"in-nanoseconds","lifecycle":"blocking","duration":74000000000,"result":"passed","startTime":"2026-12-16 08:59:09.000000 UTC","endTime":"2026-12-16 09:00:23.000000 UTC"}'
+	;;
+esac
+`
+
+func TestExecuteTimesATestByItsTimestamps(t *testing.T) {
+	found := discovered(t, script(t, units))
+
+	results, err := NewExecutor(Command{}, found, RunEnv{}).Execute(context.Background(), found.Tests,
+		runner.Execution{Parallelism: 1, ArtifactDir: "/artifacts"})
+	require.NoError(t, err)
+
+	require.Len(t, results, 2)
+	assert.Equal(t, 74*time.Second, results[0].Duration)
+	assert.Equal(t, 74*time.Second, results[1].Duration)
+}
+
+// A timestamp nobody can read reads as no time at all: it must not
+// cost the result it came with.
+const mistimed = `
+case "$1" in
+info)
+	echo '{"apiVersion":"v1.1","component":{"product":"openshift","type":"payload","name":"fake"}}'
+	;;
+list)
+	echo '{"name":"fake-passes","lifecycle":"blocking"}'
+	;;
+run-test)
+	echo '{"name":"fake-passes","lifecycle":"blocking","duration":1,"result":"passed","startTime":"whenever","endTime":"later"}'
+	;;
+esac
+`
+
+func TestExecuteKeepsAResultWithUnreadableTimestamps(t *testing.T) {
+	found := discovered(t, script(t, mistimed))
+
+	results, err := NewExecutor(Command{}, found, RunEnv{}).Execute(context.Background(), found.Tests,
+		runner.Execution{Parallelism: 1, ArtifactDir: "/artifacts"})
+	require.NoError(t, err)
+
+	require.Len(t, results, 1, "the result survives its own timestamps")
+	assert.Nil(t, results[0].StartTime)
+	assert.Nil(t, results[0].EndTime)
 }
 
 func binaries(paths ...string) []payload.Binary {

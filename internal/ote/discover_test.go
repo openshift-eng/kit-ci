@@ -38,7 +38,7 @@ func (a *answers) Run(_ context.Context, binary string, args, env []string) ([]b
 
 const mcoInfo = `{
     "apiVersion": "v1.1",
-    "source": {"commit": "c258b4e", "build_date": "2025-09-25T14:58:25Z"},
+    "source": {"commit": "c258b4e", "build_date": "2025-09-25T14:58:25Z", "source_url": "https://github.com/openshift/machine-config-operator"},
     "component": {"product": "openshift", "type": "payload", "name": "machine-config-operator"},
     "suites": [
         {
@@ -75,6 +75,8 @@ func TestInfo(t *testing.T) {
 	assert.Equal(t, "openshift:payload:machine-config-operator", extension.Component.String())
 	assert.Equal(t, binary.Path, extension.Binary)
 	assert.Equal(t, binary.Source, extension.Source)
+	assert.Equal(t, "c258b4e", extension.Commit)
+	assert.Equal(t, "https://github.com/openshift/machine-config-operator", extension.SourceURL)
 
 	require.Len(t, extension.Suites, 1)
 	assert.Equal(t, 2*time.Hour, extension.Suites[0].TestTimeout,

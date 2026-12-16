@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/openshift-eng/kit-ci/internal/model"
+	"github.com/openshift-eng/kit-ci/internal/naming"
 	"github.com/openshift-eng/kit-ci/internal/suites"
 )
 
@@ -86,9 +87,22 @@ func Plan(catalog *suites.Catalog, tests []model.Test, opts Options) ([]Partitio
 					Parallelism: parallel,
 					Timeout:     suite.TestTimeout,
 					RunID:       runID,
-					ArtifactDir: filepath.Join(opts.ArtifactDir, sanitize(suiteName), sanitize(groupName), runID),
+					ArtifactDir: filepath.Join(opts.ArtifactDir, naming.Sanitize(suiteName), naming.Sanitize(groupName), runID),
 				},
 			})
+		}
+	}
+
+	// A test runs once per run: a second suite selecting it would have
+	// analytics read a pass and a fail as a flake.
+	claimed := make(map[string]string)
+	for _, p := range partitions {
+		for _, test := range p.Tests {
+			if other, taken := claimed[test.Name]; taken {
+				return nil, fmt.Errorf("the suite %q and the suite %q both select the test %q: a test runs once per run",
+					other, p.Suite, test.Name)
+			}
+			claimed[test.Name] = p.Suite
 		}
 	}
 	return partitions, nil
@@ -196,7 +210,7 @@ func runIDFor(pinned, group string) (string, error) {
 	if pinned == "" {
 		return newRunID()
 	}
-	id := sanitize(pinned + "-" + group)
+	id := naming.Sanitize(pinned + "-" + group)
 	if id == "" {
 		return "", fmt.Errorf("the pinned run id %q says nothing", pinned)
 	}
@@ -221,20 +235,4 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
-}
-
-// sanitize maps a name to something usable as one directory name.
-func sanitize(name string) string {
-	mapped := make([]rune, 0, len(name))
-	for _, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-':
-			mapped = append(mapped, r)
-		case r >= 'A' && r <= 'Z':
-			mapped = append(mapped, r+('a'-'A'))
-		default:
-			mapped = append(mapped, '-')
-		}
-	}
-	return strings.Trim(string(mapped), "-")
 }

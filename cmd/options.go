@@ -21,14 +21,15 @@ var fileSystem = afero.NewOsFs()
 // The inputs every command shares: where tests come from, and how to
 // reach the registries holding them.
 var options struct {
-	configFile string
-	release    string
-	component  []string
-	image      string
-	binary     string
-	path       string
-	pullSecret string
-	noCache    bool
+	configFile     string
+	release        string
+	junitTestSuite string
+	component      []string
+	image          string
+	binary         string
+	path           string
+	pullSecret     string
+	noCache        bool
 }
 
 func bindSourceFlags(cmd *cobra.Command) {
@@ -68,11 +69,12 @@ func loadConfig() (*config.Config, error) {
 		return nil, err
 	}
 	if err := cfg.Apply(config.Overrides{
-		Release:   options.release,
-		Component: options.component,
-		Image:     options.image,
-		Binary:    options.binary,
-		Path:      options.path,
+		Release:        options.release,
+		JUnitTestSuite: options.junitTestSuite,
+		Component:      options.component,
+		Image:          options.image,
+		Binary:         options.binary,
+		Path:           options.path,
 	}); err != nil {
 		return nil, err
 	}
