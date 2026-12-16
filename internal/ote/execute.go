@@ -9,11 +9,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
-	"strings"
-	"time"
 
 	"github.com/openshift-eng/kit-ci/internal/kit"
 	"github.com/openshift-eng/kit-ci/internal/model"
+	"github.com/openshift-eng/kit-ci/internal/naming"
 	"github.com/openshift-eng/kit-ci/internal/runner"
 )
 
@@ -86,7 +85,7 @@ func (e *Executor) invoke(ctx context.Context, binary, source string, tests []mo
 		args = append(args, "--timeout", execution.Timeout.String())
 	}
 
-	dir := filepath.Join(execution.ArtifactDir, sanitize(source))
+	dir := filepath.Join(execution.ArtifactDir, naming.Sanitize(source))
 	env := append(os.Environ(),
 		// The interface spells the artifact directory three ways; they
 		// go to this invocation's subdirectory of the group's own.
@@ -118,7 +117,7 @@ func (e *Executor) invoke(ctx context.Context, binary, source string, tests []mo
 	}
 
 	stdout, err := e.run.Run(ctx, binary, args, env)
-	results := parseResults(stdout)
+	results := parseResults(stdout, source)
 
 	switch {
 	case err == nil:
@@ -134,19 +133,9 @@ func (e *Executor) invoke(ctx context.Context, binary, source string, tests []mo
 	}
 }
 
-// wireResult is one line of run-test output.
-type wireResult struct {
-	Name      string        `json:"name"`
-	Lifecycle string        `json:"lifecycle"`
-	Duration  time.Duration `json:"duration"`
-	Result    string        `json:"result"`
-	Output    string        `json:"output"`
-	Error     string        `json:"error,omitempty"`
-}
-
-// parseResults reads the result lines an invocation wrote; anything
-// else it wrote is skipped.
-func parseResults(stdout []byte) []model.Result {
+// parseResults reads the result lines of an invocation of source,
+// skipping anything else.
+func parseResults(stdout []byte, source string) []model.Result {
 	var results []model.Result
 	for _, line := range bytes.Split(stdout, []byte("\n")) {
 		if !bytes.HasPrefix(bytes.TrimSpace(line), []byte("{")) {
@@ -170,29 +159,16 @@ func parseResults(stdout []byte) []model.Result {
 		// The interface's "informing" is the only lifecycle whose
 		// failures do not fail the run.
 		results = append(results, model.Result{
-			Name:     wire.Name,
-			Fatal:    wire.Lifecycle != "informing",
-			Status:   status,
-			Duration: wire.Duration,
-			Output:   wire.Output,
-			Error:    wire.Error,
+			Name:      wire.Name,
+			Fatal:     wire.Lifecycle != "informing",
+			Status:    status,
+			Duration:  wire.elapsed(),
+			StartTime: wire.StartTime.orNil(),
+			EndTime:   wire.EndTime.orNil(),
+			Output:    wire.Output,
+			Error:     wire.Error,
+			Source:    source,
 		})
 	}
 	return results
-}
-
-// sanitize maps a source name to something usable as one directory
-// name.
-func sanitize(source string) string {
-	mapped := strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-':
-			return r
-		case r >= 'A' && r <= 'Z':
-			return r + ('a' - 'A')
-		default:
-			return '-'
-		}
-	}, source)
-	return strings.Trim(mapped, "-")
 }

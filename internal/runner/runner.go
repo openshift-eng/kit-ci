@@ -15,7 +15,8 @@ import (
 )
 
 // Executor runs a batch of tests, never a single one: providers with
-// shared setup lose it when invoked per test.
+// shared setup lose it when invoked per test. Each result carries the
+// source of its test.
 type Executor interface {
 	Execute(ctx context.Context, tests []model.Test, execution Execution) ([]model.Result, error)
 }
@@ -75,7 +76,8 @@ type Summary struct {
 }
 
 // Run executes the planned partitions. An error means the run could
-// not be planned or was interrupted; test failures are results.
+// not be planned or was interrupted; test failures are results. Each
+// result carries the group it ran in.
 func Run(ctx context.Context, catalog *suites.Catalog, tests []model.Test, executor Executor, opts Options) (Summary, []model.Result, error) {
 	normalize(&opts)
 
@@ -109,7 +111,10 @@ func Run(ctx context.Context, catalog *suites.Catalog, tests []model.Test, execu
 						return
 					}
 					found, err := executor.Execute(ctx, p.Tests, p.Execution)
-					settled := reconcile(p.Tests, found, err)
+					for i := range found {
+						found[i].Group = p.Group
+					}
+					settled := reconcile(p, found, err)
 
 					mu.Lock()
 					results = append(results, settled...)
@@ -163,7 +168,7 @@ func sweep(ctx context.Context, opts Options, runID string) {
 // reconcile matches what was asked against what came back: a test
 // with no result fails with the execution's reason, and a result
 // nobody asked for is kept anyway.
-func reconcile(tests []model.Test, found []model.Result, err error) []model.Result {
+func reconcile(p Partition, found []model.Result, err error) []model.Result {
 	results := found
 	reason := ""
 	if err != nil {
@@ -174,7 +179,7 @@ func reconcile(tests []model.Test, found []model.Result, err error) []model.Resu
 	for _, result := range found {
 		answered[result.Name] = true
 	}
-	for _, test := range tests {
+	for _, test := range p.Tests {
 		if answered[test.Name] {
 			continue
 		}
@@ -187,6 +192,8 @@ func reconcile(tests []model.Test, found []model.Result, err error) []model.Resu
 			Status: model.StatusFailed,
 			Fatal:  true,
 			Error:  why,
+			Group:  p.Group,
+			Source: test.Source,
 		})
 	}
 	return results
@@ -228,5 +235,18 @@ func normalize(opts *Options) {
 	}
 	if abs, err := filepath.Abs(opts.ArtifactDir); err == nil {
 		opts.ArtifactDir = abs
+	}
+	// A suite named twice runs once.
+	if len(opts.Suites) > 1 {
+		seen := make(map[string]bool, len(opts.Suites))
+		suites := make([]string, 0, len(opts.Suites))
+		for _, name := range opts.Suites {
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			suites = append(suites, name)
+		}
+		opts.Suites = suites
 	}
 }

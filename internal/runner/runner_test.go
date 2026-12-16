@@ -82,6 +82,29 @@ func TestRunReportsWhatCameBack(t *testing.T) {
 	assert.Len(t, seen, 2, "results are reported as their groups finish")
 }
 
+// Each result is stamped with where it ran: the group is the run's to
+// say, the source the executor's.
+func TestRunStampsResultsWithWhereTheyRan(t *testing.T) {
+	executor := executor{execute: func(_ context.Context, tests []model.Test, _ Execution) ([]model.Result, error) {
+		var results []model.Result
+		for _, test := range tests {
+			result := passed(test.Name)
+			result.Source = test.Source
+			results = append(results, result)
+		}
+		return results, nil
+	}}
+
+	summary, results, err := Run(context.Background(), catalog(t, "mco"), tests("mco"), executor,
+		Options{Suites: []string{"suite/mco"}})
+	require.NoError(t, err)
+
+	assert.Equal(t, 1, summary.Tests)
+	require.Len(t, results, 1)
+	assert.Equal(t, "mco", results[0].Source, "the source is the executor's stamp")
+	assert.Equal(t, "default", results[0].Group, "the group is the run's stamp")
+}
+
 // A test with no result is a failure, not an absence: a process dying
 // mid-group must not make its tests disappear from the report.
 func TestRunSynthesizesMissingResults(t *testing.T) {
@@ -102,6 +125,8 @@ func TestRunSynthesizesMissingResults(t *testing.T) {
 	assert.Equal(t, "test-of-mco", results[1].Name)
 	assert.Contains(t, results[1].Error, "produced no result")
 	assert.True(t, results[1].IsFatal(), "a test that never answered is treated as blocking")
+	assert.Equal(t, "mco", results[1].Source, "a synthesized result is still somebody's")
+	assert.Equal(t, "default", results[1].Group, "the group is the run's stamp")
 }
 
 // The failure of an execution is the failure of its tests, with the

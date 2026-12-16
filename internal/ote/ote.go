@@ -23,6 +23,9 @@ type Extension struct {
 	APIVersion string
 	// Component is what it tests.
 	Component Component
+	// Commit and SourceURL say what it was built from, when it says.
+	Commit    string
+	SourceURL string
 	// Suites are the suites it declares, ready to go into a
 	// catalogue next to the ones the configuration declares.
 	Suites []suites.Suite

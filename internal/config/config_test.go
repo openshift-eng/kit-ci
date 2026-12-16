@@ -31,6 +31,7 @@ func TestParseFull(t *testing.T) {
 	cfg, err := Parse([]byte(`
 version: v1
 release: quay.io/openshift-release-dev/ocp-release:4.20.0-x86_64
+junitTestSuite: openshift-tests
 sources:
   - component: machine-config-operator
   - component: cluster-version-operator
@@ -44,6 +45,7 @@ sources:
 	require.Len(t, cfg.Sources, 4)
 	assert.Equal(t, "/usr/bin/cluster-version-operator-tests.gz", cfg.Sources[1].Path)
 	assert.Equal(t, "quay.io/mco/machine-config-operator:pr-123", cfg.Sources[2].Name())
+	assert.Equal(t, "openshift-tests", cfg.JUnitTestSuite)
 }
 
 func TestParseErrors(t *testing.T) {
@@ -128,6 +130,26 @@ func TestApplySeveralComponents(t *testing.T) {
 		Path:      "/usr/bin/machine-config-tests-ext.gz",
 	}))
 	assert.Equal(t, []Source{{Component: "mco", Path: "/usr/bin/machine-config-tests-ext.gz"}}, cfg.Sources)
+}
+
+// The test suite name of the reports: the command line over the file,
+// and the default when neither says one.
+func TestApplyTheJUnitTestSuite(t *testing.T) {
+	cases := map[string]struct {
+		file, flag, want string
+	}{
+		"default":        {"", "", DefaultJUnitTestSuite},
+		"file":           {"from-file", "", "from-file"},
+		"flag":           {"", "from-flag", "from-flag"},
+		"flag over file": {"from-file", "from-flag", "from-flag"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg := &Config{Version: Version, JUnitTestSuite: tc.file}
+			require.NoError(t, cfg.Apply(Overrides{JUnitTestSuite: tc.flag}))
+			assert.Equal(t, tc.want, cfg.JUnitTestSuite)
+		})
+	}
 }
 
 func TestApplyKeepsSourcesWithoutSelector(t *testing.T) {

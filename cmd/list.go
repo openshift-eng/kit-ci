@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/openshift-eng/kit-ci/internal/config"
 	"github.com/openshift-eng/kit-ci/internal/model"
 	"github.com/openshift-eng/kit-ci/internal/ote"
 	"github.com/openshift-eng/kit-ci/internal/suites"
@@ -19,13 +20,9 @@ var (
 	listSuite  string
 )
 
-// discover resolves the configured sources and asks their binaries
-// what they advertise.
-func discover(ctx context.Context) (*ote.Discovered, *suites.Catalog, error) {
-	cfg, err := loadRunConfig()
-	if err != nil {
-		return nil, nil, err
-	}
+// discover resolves the sources of the configuration and asks their
+// binaries what they advertise.
+func discover(ctx context.Context, cfg *config.Config) (*ote.Discovered, *suites.Catalog, error) {
 	resolver, cleanup, err := newResolver()
 	if err != nil {
 		return nil, nil, err
@@ -64,7 +61,11 @@ extension is reported here rather than at run time.
 With --suite, only the tests that suite selects are listed.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		found, catalog, err := discover(cmd.Context())
+		cfg, err := loadRunConfig()
+		if err != nil {
+			return err
+		}
+		found, catalog, err := discover(cmd.Context(), cfg)
 		if err != nil {
 			return err
 		}
@@ -111,7 +112,11 @@ is how a component joins an aggregate without anybody declaring the
 aggregate first.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		_, catalog, err := discover(cmd.Context())
+		cfg, err := loadRunConfig()
+		if err != nil {
+			return err
+		}
+		_, catalog, err := discover(cmd.Context(), cfg)
 		if err != nil {
 			return err
 		}
